@@ -4,17 +4,21 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ayn2op/arikawa/v3/discord"
 	"github.com/ayn2op/arikawa/v3/gateway"
 	"github.com/ayn2op/discordo/internal/config"
+	"github.com/ayn2op/discordo/internal/ui"
+	"github.com/ayn2op/discordo/internal/ui/chat/composer"
 	"github.com/ayn2op/discordo/internal/ui/images"
 	"github.com/ayn2op/tview"
 	"github.com/ayn2op/tview/cmd"
 	tviewimage "github.com/ayn2op/tview/image"
 	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/vt"
 )
 
 func newTestModel(t *testing.T) *Model {
@@ -25,6 +29,33 @@ func newTestModel(t *testing.T) *Model {
 	}
 	m := NewModel(cfg, "")
 	return &m
+}
+
+// composerSize is the area the composer is drawn in to read what it shows.
+var composerSize = tview.Rectangle{Width: 40, Height: 5}
+
+// composerText returns everything the composer draws, including its title.
+func composerText(t *testing.T, m *Model) string {
+	t.Helper()
+	screen, err := tcell.NewTerminfoScreenFromTty(vt.NewMockTerm(vt.MockOptSize{X: vt.Col(composerSize.Width), Y: vt.Row(composerSize.Height)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+
+	m.composer.View().Draw(screen, composerSize)
+
+	var drawn strings.Builder
+	for y := range composerSize.Height {
+		for x := range composerSize.Width {
+			str, _, _ := screen.Get(x, y)
+			drawn.WriteString(str)
+		}
+	}
+	return drawn.String()
 }
 
 func TestModelView(t *testing.T) {
@@ -45,6 +76,38 @@ func TestModelView(t *testing.T) {
 }
 
 func TestModelUpdate(t *testing.T) {
+	t.Run("clearing an edited message asks to delete it", func(t *testing.T) {
+		m := newTestModel(t)
+		// Only the author may delete their own message.
+		if err := m.state.MyselfSet(discord.User{ID: 1}, false); err != nil {
+			t.Fatal(err)
+		}
+
+		message := discord.Message{ID: 3, ChannelID: 1, Author: discord.User{ID: 1}}
+		_, command := m.Update(composer.DeleteEditedMsg(message))
+		if command == nil {
+			t.Fatal("clearing an edited message asked nothing")
+		}
+		msg := command.(cmd.Task)()
+		if _, ok := msg.(ui.DialogMsg); !ok {
+			t.Fatalf("asked %T, want a confirmation dialog", msg)
+		}
+	})
+
+	t.Run("deleting the edited message stops the edit", func(t *testing.T) {
+		m := newTestModel(t)
+		message := discord.Message{ID: 3, ChannelID: 1, Author: discord.User{ID: 1}}
+		m.composer.StartEdit(message)
+		if !strings.Contains(composerText(t, m), "Editing") {
+			t.Fatal("the composer is not showing an edit to begin with")
+		}
+
+		*m, _ = m.Update(&gateway.MessageDeleteEvent{ID: message.ID, ChannelID: message.ChannelID})
+		if strings.Contains(composerText(t, m), "Editing") {
+			t.Fatal("the composer kept editing a deleted message")
+		}
+	})
+
 	t.Run("typing expires unless extended", func(t *testing.T) {
 		m := newTestModel(t)
 		t.Run("extended", func(t *testing.T) {
