@@ -38,6 +38,9 @@ func (m Model) Visible() picker.Items {
 // Reset clears the query.
 func (m *Model) Reset() { m.searchState.Reset() }
 
+// Selected returns the highlighted item, for the keys a picker takes besides selecting and canceling.
+func (m Model) Selected() (picker.Item, bool) { return m.searchState.Selected(m.items) }
+
 func (Model) Init() tview.Cmd { return nil }
 
 func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
