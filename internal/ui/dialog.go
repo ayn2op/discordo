@@ -16,6 +16,8 @@ type DialogButton struct {
 type DialogMsg struct {
 	Text    string
 	Buttons []DialogButton
+	// List presents many choices in a scrollable picker instead of a button row.
+	List bool
 }
 
 func ShowDialog(text string, buttons ...DialogButton) tview.Cmd {

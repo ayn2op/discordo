@@ -24,6 +24,9 @@ func (m Model) ShortHelp() []keybind.Keybind {
 		if len(selectedMessage.Attachments) != 0 || len(m.selectedURLs()) != 0 {
 			help = append(help, keybinds.Open.Keybind)
 		}
+		if len(actionButtons(selectedMessage.Components)) != 0 {
+			help = append(help, keybinds.Buttons.Keybind)
+		}
 		if isVoiceMessage(*selectedMessage) {
 			help = append(help, keybinds.Play.Keybind)
 		}
@@ -64,6 +67,9 @@ func (m Model) messageHelp(message discord.Message) (actions, manage, attachment
 
 	if message.ReferencedMessage != nil {
 		actions = append(actions, keybinds.SelectReply.Keybind)
+	}
+	if len(actionButtons(message.Components)) != 0 {
+		actions = append(actions, keybinds.Buttons.Keybind)
 	}
 	if m.canReact() {
 		actions = append(actions, keybinds.React.Keybind)
