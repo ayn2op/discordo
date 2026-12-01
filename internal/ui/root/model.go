@@ -21,6 +21,7 @@ import (
 	"github.com/ayn2op/tview/help"
 	"github.com/ayn2op/tview/inert"
 	"github.com/ayn2op/tview/keybind"
+	"github.com/ayn2op/tview/picker"
 	"github.com/ayn2op/tview/stack"
 	"github.com/gdamore/tcell/v3"
 )
@@ -44,8 +45,10 @@ type Model struct {
 	// helpVisible reports whether help is shown below the inner model, and helpShowAll whether it shows every keybind.
 	helpVisible, helpShowAll bool
 	// dialog is the dialog shown, or nil when none is open, and dialogFocus its focused button.
-	dialog      *ui.DialogMsg
-	dialogFocus int
+	dialog       *ui.DialogMsg
+	dialogFocus  int
+	dialogSearch picker.SearchState
+	dialogDrawn  *tview.Rectangle // shared by the views of one dialog search state and terminal size
 	// resize is the last size of the window, or nil before the first, kept for the models shown later.
 	resize tview.ResizeMsg
 
@@ -88,6 +91,9 @@ type (
 
 // dialogView returns the view of the open dialog.
 func (m Model) dialogView() tview.Widget {
+	if m.dialog.List {
+		return m.dialogListView()
+	}
 	labels := make([]string, len(m.dialog.Buttons))
 	for i, button := range m.dialog.Buttons {
 		labels[i] = button.Label
@@ -162,6 +168,16 @@ func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
 	case ui.DialogMsg:
 		if m.dialog == nil {
 			m.dialog, m.dialogFocus = &msg, 0
+			m.dialogSearch.Reset()
+			if msg.List {
+				m.dialogDrawn = new(tview.Rectangle)
+			}
+		}
+		return m, nil
+	case dialogSearchMsg:
+		if m.dialog != nil && m.dialog.List {
+			m.dialogSearch = picker.SearchState(msg)
+			m.dialogDrawn = new(tview.Rectangle)
 		}
 		return m, nil
 	case dialogFocusMsg:
@@ -201,6 +217,9 @@ func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
 		}
 	case tview.ResizeMsg:
 		m.resize = msg
+		if m.dialog != nil && m.dialog.List {
+			m.dialogDrawn = new(tview.Rectangle)
+		}
 	}
 
 	return m, m.updateScreen(msg)
