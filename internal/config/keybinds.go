@@ -375,8 +375,6 @@ func scrollKeybinds(up, down, top, bottom string) ScrollKeybinds {
 func defaultKeybinds() Keybinds {
 	vi := selectionKeybinds([]string{"k", "up"}, []string{"j", "down"}, "g", "G")
 	emacs := selectionKeybinds([]string{"ctrl+p"}, []string{"ctrl+n"}, "home", "end")
-	// A picker is typed into, so its letters are taken, but the arrows are free to move the selection as they do in Discord's own switcher.
-	pickerSelection := selectionKeybinds([]string{"ctrl+p", "up"}, []string{"ctrl+n", "down"}, "home", "end")
 	tree := TreeKeybinds{
 		SelectionKeybinds: vi,
 		ScrollKeybinds:    scrollKeybinds("pgup", "pgdn", "home", "end"),
@@ -417,7 +415,7 @@ func defaultKeybinds() Keybinds {
 		SetFavorites: setFavoriteKeybinds(),
 
 		Picker: PickerKeybinds{
-			SelectionKeybinds: pickerSelection,
+			SelectionKeybinds: emacs,
 			Select:            key("sel", "enter"),
 			Cancel:            key("cancel", "esc"),
 		},

@@ -723,11 +723,11 @@ Default: `["alt+!", "alt+@", "alt+#", "alt+$", "alt+%", "alt+^", "alt+&", "alt+*
 
 ### keybinds.picker.select_up
 
-Default: `["ctrl+p","up"]`
+Default: `"ctrl+p"`
 
 ### keybinds.picker.select_down
 
-Default: `["ctrl+n","down"]`
+Default: `"ctrl+n"`
 
 ### keybinds.picker.select_top
 
