@@ -19,6 +19,13 @@ The program opened by the `composer.open_editor` keybind. "default" uses `$EDITO
 
 Default: `"default"`
 
+# disable_cache
+
+Whether to avoid leaving files on disk: skip the log file, and
+remove downloaded attachments once the app exits.
+
+Default: `false`
+
 # status
 
 "default" (unknown), "online", "dnd", "idle", "invisible" or "offline".
@@ -618,6 +625,12 @@ Default: `"alt+m"`
 
 Default: `"ctrl+k"`
 
+## keybinds.toggle_inbox
+
+Hide/show the channels with unread messages, the newest mentions first.
+
+Default: `"alt+i"`
+
 ## keybinds.toggle_mute
 
 Start or stop sending what the microphone captures to the voice channel joined.
@@ -676,6 +689,36 @@ Default: `"ctrl+h"`
 
 Default: `"ctrl+l"`
 
+## keybinds.channel_back
+
+Open the channel opened before the open one, or the one opened after it, as a browser goes back
+and forward. The path is this session's own and is not kept between runs.
+`channel_back` takes alt and the left arrow from the composer, where ctrl and an arrow still moves over a word.
+
+Default: `"alt+left"`
+
+## keybinds.channel_forward
+
+Default: `"alt+right"`
+
+## keybinds.favorites
+
+Open the channel bookmarked in a favorite slot. Each entry in the list takes one slot, in order,
+and an entry that is a list of keys takes any of them, so that a slot a terminal keeps a key of
+for itself, such as a function key for its menus or alt with a digit for its own tabs, is still
+reachable by the others. A digit with ctrl is last of the three: only terminals with an enhanced
+keyboard protocol, such as kitty's, send it, and in the rest it is a key that never arrives.
+
+Default: `[["f1","alt+1","ctrl+1"], ["f2","alt+2","ctrl+2"], ["f3","alt+3","ctrl+3"], ["f4","alt+4","ctrl+4"], ["f5","alt+5","ctrl+5"], ["f6","alt+6","ctrl+6"], ["f7","alt+7","ctrl+7"], ["f8","alt+8","ctrl+8"], ["f9","alt+9","ctrl+9"], ["f10","alt+0","ctrl+0"]]`
+
+## keybinds.set_favorites
+
+Bookmark the open channel in a favorite slot, or empty that slot when the channel is already bookmarked in it.
+Bookmarks are the guild and channel ids alone, kept in favorites.toml next to this file, so a renamed channel stays bookmarked.
+The keys are what shift makes of the digits, which is what a terminal sends for alt and shift with a digit.
+
+Default: `["alt+!", "alt+@", "alt+#", "alt+$", "alt+%", "alt+^", "alt+&", "alt+*", "alt+(", "alt+)"]`
+
 ## keybinds.picker
 
 ### keybinds.picker.select_up
@@ -701,6 +744,22 @@ Default: `"enter"`
 ### keybinds.picker.cancel
 
 Default: `"esc"`
+
+## keybinds.inbox
+
+Only while the inbox is shown.
+
+### keybinds.inbox.mark_read
+
+Mark the messages of the highlighted channel read, removing it from the inbox.
+
+Default: `"ctrl+r"`
+
+### keybinds.inbox.mark_all_read
+
+Mark the messages of every channel listed read, emptying the inbox.
+
+Default: `"alt+r"`
 
 ## keybinds.guilds_tree
 
@@ -736,11 +795,11 @@ Default: `"l"`
 
 ### keybinds.guilds_tree.select_up
 
-Default: `["k", "up"]`
+Default: `["k","up"]`
 
 ### keybinds.guilds_tree.select_down
 
-Default: `["j", "down"]`
+Default: `["j","down"]`
 
 ### keybinds.guilds_tree.select_top
 
@@ -838,11 +897,11 @@ Default: `"l"`
 
 ### keybinds.members_tree.select_up
 
-Default: `["k", "up"]`
+Default: `["k","up"]`
 
 ### keybinds.members_tree.select_down
 
-Default: `["j", "down"]`
+Default: `["j","down"]`
 
 ### keybinds.members_tree.select_top
 
@@ -880,11 +939,11 @@ Only while focusing on sent messages.
 
 ### keybinds.messages_list.select_up
 
-Default: `["k", "up"]`
+Default: `["k","up"]`
 
 ### keybinds.messages_list.select_down
 
-Default: `["j", "down"]`
+Default: `["j","down"]`
 
 ### keybinds.messages_list.select_top
 
@@ -983,11 +1042,17 @@ Default: `"p"`
 
 Seek the voice message that is playing or paused.
 
-Default: `["h", "left"]`
+Default: `["h","left"]`
 
 ### keybinds.messages_list.seek_forward
 
-Default: `["l", "right"]`
+Default: `["l","right"]`
+
+### keybinds.messages_list.remind
+
+Set a reminder for the selected message, due at a time picked from a list or typed in.
+
+Default: `"t"`
 
 ### keybinds.messages_list.yank_content
 
@@ -1140,11 +1205,11 @@ Only while the autocomplete is shown.
 
 ### keybinds.autocomplete.select_up
 
-Default: `"ctrl+p"`
+Default: `["ctrl+p","up"]`
 
 ### keybinds.autocomplete.select_down
 
-Default: `"ctrl+n"`
+Default: `["ctrl+n","down"]`
 
 ### keybinds.autocomplete.select_top
 

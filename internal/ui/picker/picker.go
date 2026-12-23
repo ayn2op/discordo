@@ -63,3 +63,6 @@ func (m Model) View(onSelect func(picker.Item) tview.Msg, onCancel tview.Msg) tv
 		OnCancel(onCancel)
 	return ui.Box(p, cfg, true).Title(ui.Label(m.title, cfg.Theme.Title, true))
 }
+
+// Selected returns the highlighted item, for the keys a picker takes besides selecting and canceling.
+func (m Model) Selected() (picker.Item, bool) { return m.searchState.Selected(m.items) }

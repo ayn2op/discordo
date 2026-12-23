@@ -11,6 +11,7 @@ import (
 	"github.com/ayn2op/arikawa/v3/discord"
 	"github.com/ayn2op/arikawa/v3/gateway"
 	"github.com/ayn2op/discordo/internal/config"
+	"github.com/ayn2op/discordo/internal/favorites"
 	"github.com/ayn2op/discordo/internal/ui"
 	uitree "github.com/ayn2op/discordo/internal/ui/tree"
 	"github.com/ayn2op/discordo/internal/voice"
@@ -49,6 +50,12 @@ type Model struct {
 	channelNodes map[discord.ChannelID]*tree.Node
 	dmRootNode   *tree.Node
 
+	// favorites are the bookmarked channels the favorites section shows, and favoriteNodes indexes
+	// their nodes, which channelNodes cannot hold as a bookmarked channel is shown there and under its guild both.
+	favorites         favorites.Store
+	favoriteNodes     map[discord.ChannelID]*tree.Node
+	favoritesRootNode *tree.Node
+
 	// focused reports whether the tree takes keys.
 	focused bool
 }
@@ -61,12 +68,13 @@ func NewModel(cfg *config.Config, state *ningen.State) Model {
 		voiceSession: voice.New(state.State, cfg.Voice.Sensitivity, cfg.Voice.Volume),
 		guildNodes:   make(map[discord.GuildID]*tree.Node),
 		channelNodes: make(map[discord.ChannelID]*tree.Node),
-	}
-}
 
-// CurrentNode returns the selected node, or nil for none.
-func (m Model) CurrentNode() *tree.Node {
-	return m.current
+		favoriteNodes: make(map[discord.ChannelID]*tree.Node),
+		favoritesRootNode: tree.NewNode(favoritesNodeName).
+			SetReference(favoritesRoot{}).
+			SetExpandable(true).
+			SetExpanded(true),
+	}
 }
 
 // SetFocused sets whether the tree takes keys.
@@ -82,7 +90,9 @@ func (m *Model) reset() *tree.Node {
 		SetReference(dmNode{}).
 		SetExpandable(true).
 		SetExpanded(false)
-	return m.root.ClearChildren().AddChild(m.dmRootNode)
+	root := m.root.ClearChildren().AddChild(m.dmRootNode)
+	m.fillFavorites()
+	return root
 }
 
 func (m *Model) rebuild(event *gateway.ReadyEvent) {
@@ -135,19 +145,21 @@ func (m Model) refreshReadState(event *read.UpdateEvent) {
 		setNodeText(m.dmRootNode, m.dmNodeText())
 	}
 
-	node := m.findNodeByRef(event.ChannelID)
-	if node == nil {
-		return
-	}
-	channel, err := m.state.Cabinet.Channel(event.ChannelID)
-	if err != nil {
-		indication := m.state.ChannelIsUnread(event.ChannelID, ningen.UnreadOpts{IncludeMutedCategories: true})
-		setNodeNameStyle(node, unreadStyle(indication))
-		return
+	if m.favoritesRootNode != nil {
+		setNodeText(m.favoritesRootNode, m.favoritesNodeText())
 	}
 
-	setNodeText(node, m.channelText(*channel))
-	setNodeNameStyle(node, m.channelNodeStyle(*channel))
+	channel, err := m.state.Cabinet.Channel(event.ChannelID)
+	for _, node := range m.nodesShowing(event.ChannelID) {
+		if err != nil {
+			indication := m.state.ChannelIsUnread(event.ChannelID, ningen.UnreadOpts{IncludeMutedCategories: true})
+			setNodeNameStyle(node, unreadStyle(indication))
+			continue
+		}
+
+		setNodeText(node, m.channelNodeText(node, *channel))
+		setNodeNameStyle(node, m.channelNodeStyle(*channel))
+	}
 }
 
 func (m Model) refreshGuildNode(guildID discord.GuildID) {
@@ -260,6 +272,9 @@ func (m Model) createChannelNode(parent *tree.Node, channel discord.Channel) {
 	case discord.GuildForum:
 		channelNode.SetIndent(indents.Forum)
 		channelNode.SetExpandable(true).SetExpanded(false)
+	case discord.GuildText, discord.GuildAnnouncement:
+		// Threads sit under the channel they belong to, out of sight until it is opened.
+		channelNode.SetIndent(indents.Channel).SetExpanded(false)
 	default:
 		channelNode.SetIndent(indents.Channel)
 	}
@@ -410,13 +425,8 @@ func (m Model) setVolume(node *tree.Node, volume func(int) int) {
 
 // voiceChannel returns the voice channel of node, or nil if it is not one.
 func (m Model) voiceChannel(node *tree.Node) *discord.Channel {
-	if node == nil {
-		return nil
-	}
-
-	channelID, _ := node.Reference().(discord.ChannelID)
-	channel, err := m.state.Cabinet.Channel(channelID)
-	if err != nil || !isVoice(channel.Type) {
+	channel := m.nodeChannel(node)
+	if channel == nil || !isVoice(channel.Type) {
 		return nil
 	}
 
@@ -481,9 +491,34 @@ func voiceCmd(what string, action func() error) tview.Cmd {
 	})
 }
 
-// expandable reports whether selecting node expands or collapses it, which the members of a voice channel do not make it.
+// expandable reports whether selecting node expands or collapses it, which neither the members of a voice
+// channel nor the threads of a text one make it: both are opened by the selection rather than toggled by it.
 func (m Model) expandable(node *tree.Node) bool {
-	return len(node.Children()) > 0 && m.voiceChannel(node) == nil
+	if len(node.Children()) == 0 {
+		return false
+	}
+
+	channel := m.nodeChannel(node)
+	return channel == nil || !opensMessages(channel.Type)
+}
+
+// nodeChannel returns the channel node stands for, or nil for a node that stands for none.
+func (m Model) nodeChannel(node *tree.Node) *discord.Channel {
+	if node == nil {
+		return nil
+	}
+
+	channelID, ok := node.Reference().(discord.ChannelID)
+	if !ok {
+		return nil
+	}
+
+	channel, err := m.state.Cabinet.Channel(channelID)
+	if err != nil {
+		return nil
+	}
+
+	return channel
 }
 
 func isVoice(channelType discord.ChannelType) bool {
@@ -502,6 +537,15 @@ func setNodeText(node *tree.Node, name string) {
 	spans := node.Spans()
 	spans[0].Text = name
 	node.SetSpans(spans...)
+}
+
+// channelNodeText returns the text node shows for channel, which in the favorites section carries the key that opens it.
+func (m Model) channelNodeText(node *tree.Node, channel discord.Channel) string {
+	if ref, ok := node.Reference().(favoriteNode); ok {
+		return m.favoriteText(ref.slot, channel)
+	}
+
+	return m.channelText(channel)
 }
 
 // channelText returns the name of channel with its unread mentions after it.
@@ -568,12 +612,30 @@ func (m Model) createChannelNodes(node *tree.Node, channels []discord.Channel) {
 		}
 	}
 
+	// A channel hangs off its category, and a thread off the channel it belongs to, so the threads come
+	// last: a thread carries no position to sort it by, which leaves it before its channel in the list,
+	// and its parent only has a node once every other channel does.
+	m.createChildNodes(channels, childChannel)
+	m.createChildNodes(channels, childThread)
+}
+
+// childKind is which children one pass of createChildNodes puts under their parent.
+type childKind int
+
+const (
+	childChannel childKind = iota
+	childThread
+)
+
+// createChildNodes adds a node for each channel of kind under the node of its parent, skipping the
+// channels whose parent has none.
+func (m Model) createChildNodes(channels []discord.Channel, kind childKind) {
 	for _, channel := range channels {
-		if !channel.ParentID.IsValid() {
+		if !channel.ParentID.IsValid() || isThread(channel.Type) != (kind == childThread) {
 			continue
 		}
 
-		// Parent categories are inserted earlier in this function, so this lookup is O(1) and avoids per-channel subtree walks.
+		// Parents are inserted before this runs, so this lookup is O(1) and avoids per-channel subtree walks.
 		if parent := m.channelNodes[channel.ParentID]; parent != nil {
 			m.createChannelNode(parent, channel)
 		}
@@ -586,6 +648,17 @@ func isThread(channelType discord.ChannelType) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// opensMessages reports whether selecting a channel of this type loads messages, which a category it only
+// groups them and a forum that only holds threads do not.
+func opensMessages(channelType discord.ChannelType) bool {
+	switch channelType {
+	case discord.GuildCategory, discord.GuildForum:
+		return false
+	default:
+		return true
 	}
 }
 
