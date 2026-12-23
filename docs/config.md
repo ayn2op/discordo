@@ -1205,11 +1205,11 @@ Only while the autocomplete is shown.
 
 ### keybinds.autocomplete.select_up
 
-Default: `"ctrl+p"`
+Default: `["ctrl+p","up"]`
 
 ### keybinds.autocomplete.select_down
 
-Default: `"ctrl+n"`
+Default: `["ctrl+n","down"]`
 
 ### keybinds.autocomplete.select_top
 

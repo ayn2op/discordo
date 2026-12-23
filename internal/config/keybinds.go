@@ -375,6 +375,9 @@ func scrollKeybinds(up, down, top, bottom string) ScrollKeybinds {
 func defaultKeybinds() Keybinds {
 	vi := selectionKeybinds([]string{"k", "up"}, []string{"j", "down"}, "g", "G")
 	emacs := selectionKeybinds([]string{"ctrl+p"}, []string{"ctrl+n"}, "home", "end")
+	// The autocomplete is typed into, so its letters are taken, but the arrows are free: up does not
+	// edit the last message while suggestions are shown, and left and right stay with the cursor.
+	completion := selectionKeybinds([]string{"ctrl+p", "up"}, []string{"ctrl+n", "down"}, "home", "end")
 	tree := TreeKeybinds{
 		SelectionKeybinds: vi,
 		ScrollKeybinds:    scrollKeybinds("pgup", "pgdn", "home", "end"),
@@ -491,7 +494,7 @@ func defaultKeybinds() Keybinds {
 			DeleteToLineStart:     key("del to line start", "ctrl+j"),
 			DeleteToLineEnd:       key("del to line end", "ctrl+shift+k"),
 		},
-		Autocomplete: AutocompleteKeybinds{SelectionKeybinds: emacs},
+		Autocomplete: AutocompleteKeybinds{SelectionKeybinds: completion},
 
 		Logout: key("logout", "ctrl+d"),
 		Quit:   key("quit", "ctrl+c"),
