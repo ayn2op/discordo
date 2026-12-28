@@ -141,13 +141,29 @@ func (m Model) refreshReadState(event *read.UpdateEvent) {
 	}
 	channel, err := m.state.Cabinet.Channel(event.ChannelID)
 	if err != nil {
-		indication := m.state.ChannelIsUnread(event.ChannelID, ningen.UnreadOpts{IncludeMutedCategories: true})
+		indication := m.state.ChannelIsUnread(event.ChannelID, unreadOpts)
 		setNodeNameStyle(node, unreadStyle(indication))
 		return
 	}
 
 	setNodeText(node, m.channelText(*channel))
-	setNodeNameStyle(node, m.channelNodeStyle(*channel))
+	setNodeNameStyle(node, m.channelNodeStyle(node, *channel))
+
+	// The posts of a thread also show on the channel it is in, which lists it only once it is opened.
+	if isThread(channel.Type) {
+		m.refreshChannelNode(channel.ParentID)
+	}
+}
+
+// refreshChannelNode styles the node of the channel again.
+func (m Model) refreshChannelNode(channelID discord.ChannelID) {
+	node := m.findNodeByRef(channelID)
+	channel, err := m.state.Cabinet.Channel(channelID)
+	if node == nil || err != nil {
+		return
+	}
+
+	setNodeNameStyle(node, m.channelNodeStyle(node, *channel))
 }
 
 func (m Model) refreshGuildNode(guildID discord.GuildID) {
@@ -173,7 +189,7 @@ func (m Model) updateDMNodeStyle(userID discord.UserID) {
 	if node == nil || !ok {
 		return
 	}
-	setNodeNameStyle(node, m.channelNodeStyle(*channel))
+	setNodeNameStyle(node, m.channelNodeStyle(node, *channel))
 }
 
 func (m Model) moveDMToFront(channelID discord.ChannelID) {
@@ -210,12 +226,11 @@ func (m Model) createFolderNode(folder gateway.GuildFolder, guildsByID map[disco
 }
 
 func (m Model) guildNodeStyle(guildID discord.GuildID) tview.Style {
-	indication := m.state.GuildIsUnread(guildID, ningen.GuildUnreadOpts{IncludeMutedCategories: true})
-	return unreadStyle(indication)
+	return unreadStyle(m.guildIndication(guildID))
 }
 
-func (m Model) channelNodeStyle(channel discord.Channel) tview.Style {
-	unread := unreadStyle(m.state.ChannelIsUnread(channel.ID, ningen.UnreadOpts{IncludeMutedCategories: true}))
+func (m Model) channelNodeStyle(node *tree.Node, channel discord.Channel) tview.Style {
+	unread := unreadStyle(m.channelIndication(node, channel))
 	if channel.Type != discord.DirectMessage || len(channel.DMRecipients) != 1 {
 		return unread
 	}
@@ -248,7 +263,7 @@ func (m Model) createChannelNode(parent *tree.Node, channel discord.Channel) {
 
 	indents := m.cfg.Sidebar.Indents
 	channelNode := tree.NewNode(m.channelText(channel)).SetReference(channel.ID)
-	setNodeNameStyle(channelNode, m.channelNodeStyle(channel))
+	setNodeNameStyle(channelNode, m.channelNodeStyle(channelNode, channel))
 	switch channel.Type {
 	case discord.DirectMessage:
 		channelNode.SetIndent(indents.DM)
@@ -265,6 +280,12 @@ func (m Model) createChannelNode(parent *tree.Node, channel discord.Channel) {
 	}
 	parent.AddChild(channelNode)
 	m.channelNodes[channel.ID] = channelNode
+
+	// The node of a thread is built after the one of the channel it is in, which was styled before the
+	// thread could speak for it.
+	if isThread(channel.Type) {
+		m.markThreadParent(channel)
+	}
 }
 
 // showVoiceMembers lists who is in each voice channel of the guild under it.
@@ -521,7 +542,8 @@ func (m Model) dmNodeText() string {
 	return dmNodeName + mentionsLabel(m.mentions(channels...))
 }
 
-// mentions returns the number of unread mentions in channels.
+// mentions returns the number of unread mentions in channels. A thread never opened counts none:
+// ningen keeps its mentions on the very read state it hides, and exposes no other way to them.
 func (m Model) mentions(channels ...discord.Channel) (total int) {
 	for _, channel := range channels {
 		if state := m.state.ReadState.ReadState(channel.ID); state != nil {
@@ -629,16 +651,20 @@ func (m Model) isUnread(node *tree.Node) bool {
 	if len(node.Children()) > 0 {
 		return false
 	}
-	opts := ningen.UnreadOpts{IncludeMutedCategories: true}
 	switch ref := node.Reference().(type) {
 	case discord.GuildID:
-		return m.state.GuildIsUnread(ref, ningen.GuildUnreadOpts{UnreadOpts: opts}) != ningen.ChannelRead
+		return m.guildIndication(ref) != ningen.ChannelRead
 	case discord.ChannelID:
-		return m.state.ChannelIsUnread(ref, opts) != ningen.ChannelRead
+		channel, err := m.state.Cabinet.Channel(ref)
+		if err != nil {
+			return m.state.ChannelIsUnread(ref, unreadOpts) != ningen.ChannelRead
+		}
+
+		return m.channelIndication(node, *channel) != ningen.ChannelRead
 	case dmNode:
 		channels, _ := m.state.PrivateChannels()
 		return slices.ContainsFunc(channels, func(channel discord.Channel) bool {
-			return m.state.ChannelIsUnread(channel.ID, opts) != ningen.ChannelRead
+			return m.state.ChannelIsUnread(channel.ID, unreadOpts) != ningen.ChannelRead
 		})
 	}
 
