@@ -619,6 +619,8 @@ func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
 			return m, m.seek(m.voiceStatus.Position + seekStep)
 		case keybind.Matches(msg, keybinds.Download.Keybind):
 			return m, m.download()
+		case keybind.Matches(msg, keybinds.Buttons.Keybind):
+			return m, m.showButtons()
 		case keybind.Matches(msg, keybinds.React.Keybind):
 			return m, m.showReactions()
 		case keybind.Matches(msg, keybinds.Reply.Keybind):

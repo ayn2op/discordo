@@ -967,6 +967,13 @@ React to the selected message with an emoji picked from a list.
 
 Default: `"a"`
 
+### keybinds.messages_list.buttons
+
+Activate a button on the selected message. Only action buttons are offered; link,
+purchase and disabled buttons are not.
+
+Default: `"b"`
+
 ### keybinds.messages_list.download
 
 Download one of the selected message's attachments.
