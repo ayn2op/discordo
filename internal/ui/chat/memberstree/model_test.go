@@ -11,6 +11,7 @@ import (
 	"github.com/ayn2op/arikawa/v3/state"
 	"github.com/ayn2op/discordo/internal/config"
 	"github.com/ayn2op/ningen/v3"
+	"github.com/ayn2op/tview/text"
 	"github.com/ayn2op/tview/tree"
 )
 
@@ -85,6 +86,29 @@ func TestModelShown(t *testing.T) {
 			m.channel = tt.channel
 			if got := m.Shown(); got != tt.want {
 				t.Fatalf("Shown() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestModelSetStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status discord.Status
+		want   bool
+	}{
+		{"online", discord.OnlineStatus, false},
+		{"idle", discord.IdleStatus, false},
+		{"do not disturb", discord.DoNotDisturbStatus, false},
+		{"offline", discord.OfflineStatus, true},
+		{"unknown", discord.UnknownStatus, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestModel(t)
+			spans := []text.Span{{Text: statusMarker}, {Text: " "}, {Text: "a"}}
+			m.setStatus(spans, tt.status)
+			if got := spans[2].Style.HasDim(); got != tt.want {
+				t.Fatalf("name dimmed = %v, want %v", got, tt.want)
 			}
 		})
 	}

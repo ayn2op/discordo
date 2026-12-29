@@ -250,7 +250,7 @@ const (
 // setStatus styles the status dot and name of a member's spans for status.
 func (m Model) setStatus(spans []text.Span, status discord.Status) {
 	spans[0].Style = m.cfg.Theme.MembersTree.StatusStyle(status)
-	spans[2].Style = spans[2].Style.Dim(status == discord.OfflineStatus)
+	spans[2].Style = spans[2].Style.Dim(isOffline(status))
 }
 
 // reuse takes the node of id out of the index, so that it is reused once, or else returns a new node. Either way the node has no children.
@@ -290,6 +290,16 @@ func statusRank(status discord.Status) int {
 		return 2
 	default:
 		return 3
+	}
+}
+
+// isOffline reports whether status shows a user as offline, which is any status other than online, idle and do not disturb.
+func isOffline(status discord.Status) bool {
+	switch status {
+	case discord.OnlineStatus, discord.IdleStatus, discord.DoNotDisturbStatus:
+		return false
+	default:
+		return true
 	}
 }
 
