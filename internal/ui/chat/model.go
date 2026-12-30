@@ -25,6 +25,7 @@ import (
 	"github.com/ayn2op/discordo/internal/ui/chat/channelspicker"
 	"github.com/ayn2op/discordo/internal/ui/chat/composer"
 	"github.com/ayn2op/discordo/internal/ui/chat/guildstree"
+	"github.com/ayn2op/discordo/internal/ui/chat/inbox"
 	"github.com/ayn2op/discordo/internal/ui/chat/memberstree"
 	"github.com/ayn2op/discordo/internal/ui/chat/messageslist"
 	"github.com/ayn2op/discordo/internal/ui/chat/reactionspicker"
@@ -62,6 +63,10 @@ type Model struct {
 	attachmentsPicker attachmentspicker.Model
 	// reactionsPicker picks an emoji to react to the selected message with.
 	reactionsPicker reactionspicker.Model
+	// inbox picks a channel to open among those with unread messages.
+	inbox inbox.Model
+	// jump is the channel opened from the inbox, whose first unread message is selected once its messages load, or nil for none.
+	jump *jump
 
 	selectedChannel *discord.Channel
 	// windowUnfocused reports whether the terminal window lost focus.
@@ -125,6 +130,7 @@ func NewModel(cfg *config.Config, token string) Model {
 	m.channelsPicker = channelspicker.NewModel(cfg)
 	m.attachmentsPicker = attachmentspicker.NewModel(cfg)
 	m.reactionsPicker = reactionspicker.NewModel(cfg, m.state)
+	m.inbox = inbox.NewModel(cfg, m.state)
 
 	m.guildsTreeVisible = cfg.Sidebar.Visible
 	m.membersTreeVisible = cfg.MembersTree.Visible
@@ -146,6 +152,7 @@ const (
 	overlayChannelsPicker
 	overlayAttachmentsPicker
 	overlayReactionsPicker
+	overlayInbox
 )
 
 // pickerView returns the view of the picker shown on top, or nil if none is open.
@@ -157,6 +164,8 @@ func (m Model) pickerView() tview.Widget {
 		return m.attachmentsPicker.View()
 	case overlayReactionsPicker:
 		return m.reactionsPicker.View()
+	case overlayInbox:
+		return m.inbox.View()
 	default:
 		return nil
 	}
@@ -176,9 +185,43 @@ func (m *Model) openPicker() {
 	m.channelsPicker.RefreshChannels(m.state)
 }
 
+// jump is a channel to open and the message its first unread one follows, read before opening the channel acknowledges it.
+type jump struct {
+	channelID  discord.ChannelID
+	lastReadID discord.MessageID
+}
+
+// selectFirstUnread selects the first unread message of channelID, when that is the channel opened from the inbox.
+func (m *Model) selectFirstUnread(channelID discord.ChannelID) {
+	if m.jump == nil || m.jump.channelID != channelID {
+		return
+	}
+
+	m.messagesList.SelectFirstAfter(m.jump.lastReadID)
+	m.jump = nil
+}
+
+// toggleInbox opens the inbox, listing the channels unread as of now, or closes it if it is open.
+func (m *Model) toggleInbox() {
+	if m.overlay == overlayInbox {
+		m.closePicker()
+		return
+	}
+
+	m.overlay = overlayInbox
+	m.inbox.Refresh()
+}
+
+// closePicker hides the picker shown on top, if any, and clears the query typed in it.
 func (m *Model) closePicker() {
+	switch m.overlay {
+	case overlayChannelsPicker:
+		m.channelsPicker.Reset()
+	case overlayInbox:
+		m.inbox.Reset()
+	}
+
 	m.overlay = overlayNone
-	m.channelsPicker.Reset()
 }
 
 // toggle shows or hides the side pane target and focuses it when shown.
@@ -245,7 +288,10 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 		}
 		title := ui.ChannelToString(msg.Channel, m.cfg.Icons, m.state) + " - " + consts.Name
 		// Not shown again soon.
-		return m, cmd.Batch{m.clearImages(), cmd.SetTitle(title), m.messagesList.SetChannel(&msg.Channel, msg.Messages), membersCmd}
+		clearCmd := m.clearImages()
+		messagesCmd := m.messagesList.SetChannel(&msg.Channel, msg.Messages)
+		m.selectFirstUnread(msg.Channel.ID)
+		return m, cmd.Batch{clearCmd, cmd.SetTitle(title), messagesCmd, membersCmd}
 	case messageslist.Msg:
 		return m, m.updatePane(paneMessagesList, msg)
 	case tview.ResizeMsg:
@@ -287,6 +333,12 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 	case channelspicker.SelectedMsg:
 		return m, m.navigateToChannel(msg.ChannelID)
 	case channelspicker.CancelMsg:
+		m.closePicker()
+		return m, nil
+	case inbox.SelectedMsg:
+		m.jump = &jump{channelID: msg.ChannelID, lastReadID: msg.LastReadID}
+		return m, m.navigateToChannel(msg.ChannelID)
+	case inbox.CancelMsg:
 		m.closePicker()
 		return m, nil
 	case attachmentspicker.SelectedMsg:
@@ -360,6 +412,9 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 		case keybind.Matches(msg, keybinds.ToggleChannelsPicker.Keybind):
 			m.togglePicker()
 			return m, nil
+		case keybind.Matches(msg, keybinds.ToggleInbox.Keybind):
+			m.toggleInbox()
+			return m, nil
 		// The guilds tree is what the voice channel joined is in.
 		case keybind.Matches(msg, keybinds.ToggleMute.Keybind, keybinds.ToggleDeafen.Keybind, keybinds.LeaveVoice.Keybind):
 			return m, m.updatePane(paneGuildsTree, msg)
@@ -395,6 +450,8 @@ func (m *Model) route(msg tview.Msg) tview.Cmd {
 		m.attachmentsPicker, cmd = m.attachmentsPicker.Update(msg)
 	case overlayReactionsPicker:
 		m.reactionsPicker, cmd = m.reactionsPicker.Update(msg)
+	case overlayInbox:
+		m.inbox, cmd = m.inbox.Update(msg)
 	default:
 		cmd = m.updatePane(m.focused, msg)
 	}
