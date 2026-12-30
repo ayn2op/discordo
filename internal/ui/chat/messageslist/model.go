@@ -163,6 +163,19 @@ func (m *Model) ShowNewest() {
 	m.scrollState.ScrollToEnd()
 }
 
+// SelectFirstAfter selects the oldest message shown that is newer than id, which is the first one unread when id is the message read last.
+// Nothing is selected when every message shown was read, or when the first unread is older than those loaded.
+func (m *Model) SelectFirstAfter(id discord.MessageID) {
+	for index, item := range m.items {
+		if item.separator != nil || item.message.ID <= id {
+			continue
+		}
+
+		m.setCursor(index)
+		return
+	}
+}
+
 // UpdateMessage replaces the shown message with the same ID.
 func (m *Model) UpdateMessage(message discord.Message) tview.Cmd {
 	m.setMessage(m.indexOf(message.ChannelID, message.ID), message)
@@ -621,6 +634,8 @@ func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
 			return m, m.download()
 		case keybind.Matches(msg, keybinds.React.Keybind):
 			return m, m.showReactions()
+		case keybind.Matches(msg, keybinds.Remind.Keybind):
+			return m, m.remind()
 		case keybind.Matches(msg, keybinds.Reply.Keybind):
 			return m, m.reply(false)
 		case keybind.Matches(msg, keybinds.ReplyMention.Keybind):
@@ -630,8 +645,10 @@ func (m Model) Update(msg tview.Msg) (Model, tview.Cmd) {
 		case keybind.Matches(msg, keybinds.Delete.Keybind):
 			return m, m.deleteSelectedMessage()
 		case keybind.Matches(msg, keybinds.DeleteConfirm.Keybind):
-			return m, m.confirmDelete()
+			return m, m.confirmDeleteSelected()
 		}
+	case DeleteMsg:
+		return m, m.tryDelete(discord.Message(msg))
 	case olderMessagesLoadedMsg:
 		return m, m.prependOlder(msg)
 	case playMsg:

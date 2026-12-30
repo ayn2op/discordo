@@ -61,6 +61,8 @@ func (m Model) selectNode(node *tree.Node) tview.Cmd {
 		m.expandGuild(node, ref)
 	case discord.ChannelID:
 		return m.selectChannel(node, ref)
+	case favoriteNode:
+		return m.selectChannel(node, ref.channelID)
 	case dmNode:
 		m.expandPrivateChannels(node)
 	}
@@ -82,7 +84,7 @@ func (m Model) expandGuild(node *tree.Node, guildID discord.GuildID) {
 	node.Expand()
 }
 
-// selectChannel loads the messages of the channel, or shows the threads of a forum.
+// selectChannel loads the messages of the channel and lists the threads it holds, or shows the threads of a forum.
 func (m Model) selectChannel(node *tree.Node, channelID discord.ChannelID) tview.Cmd {
 	channel, err := m.state.Cabinet.Channel(channelID)
 	if err != nil {
@@ -90,12 +92,17 @@ func (m Model) selectChannel(node *tree.Node, channelID discord.ChannelID) tview
 		return nil
 	}
 
-	if channel.Type != discord.GuildForum {
-		return loadChannel(m.state, uint(m.cfg.MessagesLimit), *channel)
+	if channel.Type == discord.GuildForum {
+		m.expandForum(node, *channel)
+		return nil
 	}
 
-	m.expandForum(node, *channel)
-	return nil
+	// Opening a channel reveals its threads, which the collapse keys put away again.
+	if len(node.Children()) > 0 {
+		node.Expand()
+	}
+
+	return loadChannel(m.state, uint(m.cfg.MessagesLimit), *channel)
 }
 
 func (m Model) expandForum(node *tree.Node, forum discord.Channel) {

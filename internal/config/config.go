@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 	"github.com/ayn2op/arikawa/v3/discord"
@@ -182,6 +181,9 @@ type (
 		Mouse bool `toml:"mouse"`
 		// The program opened by the `composer.open_editor` keybind. "default" uses `$EDITOR`.
 		Editor string `toml:"editor"`
+		// Whether to avoid leaving files on disk: skip the log file, and
+		// remove downloaded attachments once the app exits.
+		DisableCache bool `toml:"disable_cache"`
 
 		// "default" (unknown), "online", "dnd", "idle", "invisible" or "offline".
 		Status           discord.Status `toml:"status"`
@@ -270,17 +272,8 @@ func Default() Config {
 	}
 }
 
-var dir = sync.OnceValue(func() string {
-	path, err := os.UserConfigDir()
-	if err != nil {
-		slog.Info("user config dir cannot be determined; falling back to the current dir", "err", err)
-		path = "."
-	}
-	return filepath.Join(path, consts.Name)
-})
-
 func DefaultPath() string {
-	return filepath.Join(dir(), fileName)
+	return filepath.Join(consts.ConfigDir(), fileName)
 }
 
 // Load reads the configuration file and parses it.

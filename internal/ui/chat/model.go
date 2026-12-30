@@ -17,6 +17,7 @@ import (
 	"github.com/ayn2op/arikawa/v3/utils/httputil"
 	"github.com/ayn2op/discordo/internal/config"
 	"github.com/ayn2op/discordo/internal/consts"
+	"github.com/ayn2op/discordo/internal/favorites"
 	clientgateway "github.com/ayn2op/discordo/internal/gateway"
 	"github.com/ayn2op/discordo/internal/http"
 	"github.com/ayn2op/discordo/internal/ui"
@@ -25,9 +26,12 @@ import (
 	"github.com/ayn2op/discordo/internal/ui/chat/channelspicker"
 	"github.com/ayn2op/discordo/internal/ui/chat/composer"
 	"github.com/ayn2op/discordo/internal/ui/chat/guildstree"
+	"github.com/ayn2op/discordo/internal/ui/chat/inbox"
 	"github.com/ayn2op/discordo/internal/ui/chat/memberstree"
 	"github.com/ayn2op/discordo/internal/ui/chat/messageslist"
 	"github.com/ayn2op/discordo/internal/ui/chat/reactionspicker"
+	"github.com/ayn2op/discordo/internal/ui/chat/reminderprompt"
+	"github.com/ayn2op/discordo/internal/ui/chat/reminderspicker"
 	"github.com/ayn2op/discordo/internal/ui/images"
 	"github.com/ayn2op/ningen/v3"
 	"github.com/ayn2op/tview"
@@ -62,10 +66,21 @@ type Model struct {
 	attachmentsPicker attachmentspicker.Model
 	// reactionsPicker picks an emoji to react to the selected message with.
 	reactionsPicker reactionspicker.Model
+	// remindersPicker picks when to be reminded of the selected message, and reminderPrompt takes that time typed in.
+	remindersPicker reminderspicker.Model
+	reminderPrompt  reminderprompt.Model
+	// inbox picks a channel to open among those with unread messages.
+	inbox inbox.Model
+	// jump is the channel opened from the inbox, whose first unread message is selected once its messages load, or nil for none.
+	jump *jump
 
 	selectedChannel *discord.Channel
 	// windowUnfocused reports whether the terminal window lost focus.
 	windowUnfocused bool
+	// history is the path of channels opened in this session.
+	history history
+	// favorites are the channels bookmarked in the favorite slots.
+	favorites favorites.Store
 
 	state  *ningen.State
 	events chan gateway.Event
@@ -88,6 +103,9 @@ func NewModel(cfg *config.Config, token string) Model {
 	m := Model{
 		typers: make(map[discord.UserID]time.Time),
 		images: make(map[discord.URL]tviewimage.Widget),
+
+		history:   newHistory(),
+		favorites: favorites.Open(favorites.DefaultPath()),
 
 		cfg: cfg,
 	}
@@ -125,6 +143,9 @@ func NewModel(cfg *config.Config, token string) Model {
 	m.channelsPicker = channelspicker.NewModel(cfg)
 	m.attachmentsPicker = attachmentspicker.NewModel(cfg)
 	m.reactionsPicker = reactionspicker.NewModel(cfg, m.state)
+	m.remindersPicker = reminderspicker.NewModel(cfg)
+	m.reminderPrompt = reminderprompt.NewModel(cfg)
+	m.inbox = inbox.NewModel(cfg, m.state)
 
 	m.guildsTreeVisible = cfg.Sidebar.Visible
 	m.membersTreeVisible = cfg.MembersTree.Visible
@@ -146,6 +167,9 @@ const (
 	overlayChannelsPicker
 	overlayAttachmentsPicker
 	overlayReactionsPicker
+	overlayRemindersPicker
+	overlayReminderPrompt
+	overlayInbox
 )
 
 // pickerView returns the view of the picker shown on top, or nil if none is open.
@@ -157,6 +181,12 @@ func (m Model) pickerView() tview.Widget {
 		return m.attachmentsPicker.View()
 	case overlayReactionsPicker:
 		return m.reactionsPicker.View()
+	case overlayRemindersPicker:
+		return m.remindersPicker.View()
+	case overlayReminderPrompt:
+		return m.reminderPrompt.View()
+	case overlayInbox:
+		return m.inbox.View()
 	default:
 		return nil
 	}
@@ -176,9 +206,43 @@ func (m *Model) openPicker() {
 	m.channelsPicker.RefreshChannels(m.state)
 }
 
+// jump is a channel to open and the message its first unread one follows, read before opening the channel acknowledges it.
+type jump struct {
+	channelID  discord.ChannelID
+	lastReadID discord.MessageID
+}
+
+// selectFirstUnread selects the first unread message of channelID, when that is the channel opened from the inbox.
+func (m *Model) selectFirstUnread(channelID discord.ChannelID) {
+	if m.jump == nil || m.jump.channelID != channelID {
+		return
+	}
+
+	m.messagesList.SelectFirstAfter(m.jump.lastReadID)
+	m.jump = nil
+}
+
+// toggleInbox opens the inbox, listing the channels unread as of now, or closes it if it is open.
+func (m *Model) toggleInbox() {
+	if m.overlay == overlayInbox {
+		m.closePicker()
+		return
+	}
+
+	m.overlay = overlayInbox
+	m.inbox.Refresh()
+}
+
+// closePicker hides the picker shown on top, if any, and clears the query typed in it.
 func (m *Model) closePicker() {
+	switch m.overlay {
+	case overlayChannelsPicker:
+		m.channelsPicker.Reset()
+	case overlayInbox:
+		m.inbox.Reset()
+	}
+
 	m.overlay = overlayNone
-	m.channelsPicker.Reset()
 }
 
 // toggle shows or hides the side pane target and focuses it when shown.
@@ -214,6 +278,7 @@ func (m *Model) syncPanes() {
 	m.messagesList.SetFocused(m.paneFocused(paneMessagesList))
 	m.composer.SetFocused(m.paneFocused(paneComposer))
 	m.membersTree.SetFocused(m.paneFocused(paneMembersTree))
+	m.guildsTree.SetFavorites(m.favorites)
 	m.messagesList.SetFooter(m.typingFooter())
 	m.messagesList.SetAvatarWidth(int(squareCols(uint(m.cfg.UI.MessagesList.Avatars.Height), m.imageCell())))
 }
@@ -228,11 +293,7 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 		m.windowUnfocused = !msg.Focused
 		return m, nil
 	case guildstree.ChannelLoadedMsg:
-		node := m.guildsTree.CurrentNode()
-		if node == nil {
-			return m, nil
-		}
-		channelID, ok := node.Reference().(discord.ChannelID)
+		channelID, ok := m.guildsTree.CurrentChannelID()
 		if !ok || channelID != msg.Channel.ID {
 			return m, nil
 		}
@@ -244,8 +305,10 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 			m.setFocus(paneComposer)
 		}
 		title := ui.ChannelToString(msg.Channel, m.cfg.Icons, m.state) + " - " + consts.Name
+		messagesCmd := m.messagesList.SetChannel(&msg.Channel, msg.Messages)
+		m.selectFirstUnread(msg.Channel.ID)
 		// Not shown again soon.
-		return m, cmd.Batch{m.clearImages(), cmd.SetTitle(title), m.messagesList.SetChannel(&msg.Channel, msg.Messages), membersCmd}
+		return m, cmd.Batch{m.clearImages(), cmd.SetTitle(title), messagesCmd, membersCmd}
 	case messageslist.Msg:
 		return m, m.updatePane(paneMessagesList, msg)
 	case tview.ResizeMsg:
@@ -289,6 +352,12 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 	case channelspicker.CancelMsg:
 		m.closePicker()
 		return m, nil
+	case inbox.SelectedMsg:
+		m.jump = &jump{channelID: msg.ChannelID, lastReadID: msg.LastReadID}
+		return m, m.navigateToChannel(msg.ChannelID)
+	case inbox.CancelMsg:
+		m.closePicker()
+		return m, nil
 	case attachmentspicker.SelectedMsg:
 		m.overlay = overlayNone
 		return m, msg.Action
@@ -310,6 +379,26 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 	case reactionspicker.CancelMsg:
 		m.overlay = overlayNone
 		return m, nil
+	case messageslist.ShowRemindersMsg:
+		m.remindersPicker.SetItems(picker.Items(msg))
+		m.overlay = overlayRemindersPicker
+		return m, nil
+	case reminderspicker.SelectedMsg:
+		m.overlay = overlayNone
+		return m, msg.Action
+	case reminderspicker.CancelMsg:
+		m.overlay = overlayNone
+		return m, nil
+	case messageslist.ShowReminderPromptMsg:
+		m.reminderPrompt.Open(msg.Set)
+		m.overlay = overlayReminderPrompt
+		return m, nil
+	case reminderprompt.SubmittedMsg:
+		m.overlay = overlayNone
+		return m, msg.Action
+	case reminderprompt.CancelMsg:
+		m.overlay = overlayNone
+		return m, nil
 	case messageslist.ReplyMsg:
 		m.composer.StartReply(msg.Message, msg.Name, msg.Mention)
 		m.setFocus(paneComposer)
@@ -318,6 +407,9 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 		m.composer.StartEdit(discord.Message(msg))
 		m.setFocus(paneComposer)
 		return m, nil
+	case composer.DeleteEditedMsg:
+		// Deleting is the messages list's to do, so it carries it out.
+		return m, m.updatePane(paneMessagesList, messageslist.DeleteMsg(msg))
 	case composer.EditLastMsg:
 		if message, ok := m.messagesList.SelectLastOwn(); ok {
 			m.composer.StartEdit(message)
@@ -329,6 +421,10 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 	case QuitMsg:
 		return m, closeState(m.state, StateClosedMsg{})
 	case tview.KeyMsg:
+		if cmd, ok := m.favorite(msg); ok {
+			return m, cmd
+		}
+
 		keybinds := m.cfg.Keybinds
 		switch {
 		case keybind.Matches(msg, keybinds.FocusGuildsTree.Keybind):
@@ -351,6 +447,11 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 			m.cycleFocus(1)
 			return m, nil
 
+		case keybind.Matches(msg, keybinds.ChannelBack.Keybind):
+			return m, m.openInHistory(stepBack)
+		case keybind.Matches(msg, keybinds.ChannelForward.Keybind):
+			return m, m.openInHistory(stepForward)
+
 		case keybind.Matches(msg, keybinds.ToggleGuildsTree.Keybind):
 			m.toggle(&m.guildsTreeVisible, paneGuildsTree)
 			return m, nil
@@ -359,6 +460,9 @@ func (m Model) update(msg tview.Msg) (Model, tview.Cmd) {
 			return m, nil
 		case keybind.Matches(msg, keybinds.ToggleChannelsPicker.Keybind):
 			m.togglePicker()
+			return m, nil
+		case keybind.Matches(msg, keybinds.ToggleInbox.Keybind):
+			m.toggleInbox()
 			return m, nil
 		// The guilds tree is what the voice channel joined is in.
 		case keybind.Matches(msg, keybinds.ToggleMute.Keybind, keybinds.ToggleDeafen.Keybind, keybinds.LeaveVoice.Keybind):
@@ -395,6 +499,12 @@ func (m *Model) route(msg tview.Msg) tview.Cmd {
 		m.attachmentsPicker, cmd = m.attachmentsPicker.Update(msg)
 	case overlayReactionsPicker:
 		m.reactionsPicker, cmd = m.reactionsPicker.Update(msg)
+	case overlayRemindersPicker:
+		m.remindersPicker, cmd = m.remindersPicker.Update(msg)
+	case overlayReminderPrompt:
+		m.reminderPrompt, cmd = m.reminderPrompt.Update(msg)
+	case overlayInbox:
+		m.inbox, cmd = m.inbox.Update(msg)
 	default:
 		cmd = m.updatePane(m.focused, msg)
 	}
@@ -592,10 +702,17 @@ func (m Model) View() tview.Widget {
 	if picker == nil {
 		return main
 	}
+
+	// The prompt is one line, so it is as tall as it needs rather than as tall as the pickers.
+	height := layout.Fixed(m.cfg.Picker.Height)
+	if m.overlay == overlayReminderPrompt {
+		height = layout.Shrink
+	}
+
 	return stack.New(
 		// The panes behind the picker take no input.
 		inert.New(main),
 		backdrop.New().Style(m.cfg.Theme.Dialog.BackgroundStyle.Style),
-		center.New(column.New(picker).Width(layout.Fixed(m.cfg.Picker.Width)).Height(layout.Fixed(m.cfg.Picker.Height))),
+		center.New(column.New(picker).Width(layout.Fixed(m.cfg.Picker.Width)).Height(height)),
 	)
 }
